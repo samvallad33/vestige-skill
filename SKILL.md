@@ -1,136 +1,130 @@
 ---
 name: vestige
-description: Cognitive memory system using FSRS-6 spaced repetition. Memories fade naturally like human memory. Use for persistent recall across sessions.
+description: Local-first Rust MCP memory. Causal Backfill answers "what caused this?" (shared entities as join key; similarity excluded from ranking). Use for recall, smart_ingest, and backward-only Backfill — not as OpenClaw default memory.
 ---
 
 # Vestige Memory Skill
 
-Cognitive memory system based on 130 years of memory research. FSRS-6 spaced repetition, spreading activation, synaptic tagging—all running 100% local.
+Community skill wrapper around the official [`vestige-mcp`](https://github.com/samvallad33/vestige) binary.
 
-## Binary Location
+Vestige is local-first Rust MCP memory. Most memory systems answer "what is like this?" Vestige answers **"what caused this?"** via backward-only causal Backfill: shared entities are the join key, and similarity is excluded from ranking.
 
-```
-~/bin/vestige-mcp
-~/bin/vestige
-~/bin/vestige-restore
-```
+Proof: no LLM in the memory path, exact FSRS-6 decay, local-first. Proven on local / synthetic traces. Not a production claim.
 
-## When to Use
+This skill is **not** OpenClaw default memory and **not** a `plugins.slots.memory` plugin. OpenClaw default is `memory-core`. Do **not** set `plugins.slots.memory` to vestige until a real OpenClaw plugin exists.
 
-- **Persistent memory** across sessions
-- **User preferences** ("I prefer TypeScript", "I always use dark mode")
-- **Bug fixes** and solutions worth remembering
-- **Project patterns** and architectural decisions
-- **Reminders** and future triggers
+OpenClaw still has its own files and memory-core. Vestige does not replace them.
 
-## Quick Commands
+## Install
 
-### Search Memory
+Official path is npm. Then resolve the **absolute** binary path — GUIs do not inherit shell PATH and do not expand `~`.
 
 ```bash
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"user preferences"}}}' | ~/bin/vestige-mcp 2>/dev/null | jq -r '.result.content[0].text // .error.message'
+npm install -g vestige-mcp-server
+which vestige-mcp          # macOS / Linux
+where vestige-mcp          # Windows
 ```
 
-### Save Memory (Smart Ingest)
+Paste that path into OpenClaw MCP JSON:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "vestige": {
+        "command": "<absolute path from which vestige-mcp>",
+        "args": []
+      }
+    }
+  }
+}
+```
+
+Per-project store (absolute directory only). There is **no** `--project` flag — unknown args exit 1:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "vestige": {
+        "command": "<absolute path from which vestige-mcp>",
+        "args": ["--data-dir", "<absolute dir>"]
+      }
+    }
+  }
+}
+```
+
+macOS and newer-glibc Linux are fine with the npm package. Current latest (`2.3.0`) does **not** start on Ubuntu 22.04 / Debian 12 (glibc older than 2.38). Wait for v2.4.0. Do not upgrade system glibc.
+
+Skill files (this listing):
 
 ```bash
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"smart_ingest","arguments":{"content":"User prefers Swiss Modern design style for presentations","tags":["preference","design"]}}}' | ~/bin/vestige-mcp 2>/dev/null | jq -r '.result.content[0].text // .error.message'
+git clone https://github.com/Belkouche/vestige-skill.git ~/.openclaw/skills/vestige
+cp ~/.openclaw/skills/vestige/vmem ~/bin/
+chmod +x ~/bin/vmem
 ```
 
-### Simple Ingest
+`vmem` resolves `vestige-mcp` with `command -v`, not `~/bin/vestige-mcp`.
 
-```bash
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ingest","arguments":{"content":"TKPay Offline project: POC 2 months, MVP 2 months, budget 250K DH","tags":["project","tkpay"]}}}' | ~/bin/vestige-mcp 2>/dev/null | jq -r '.result.content[0].text // .error.message'
-```
+## Advertised tools
 
-### Check Stats
+Prefer `recall`. `search` is a hidden v2.2 alias of `recall`.
 
-```bash
-~/bin/vestige stats
-```
+| Tool | Arguments | Use |
+|------|-----------|-----|
+| `recall` | `query` (mode `lookup` default) | Retrieve |
+| `smart_ingest` | `content` | Store |
+| `backfill` | `failure_id`, `manual`, `lookback_days`, `promote`, `scan_limit` | Start from a later failure / symptom; ranked trail of earlier operational records |
 
-### Health Check
+Backfill args are the live schema from [`crates/vestige-mcp/src/tools/backfill.rs`](https://github.com/samvallad33/vestige/blob/main/crates/vestige-mcp/src/tools/backfill.rs). Omit `failure_id` to use the most recent failure-like memory. `manual=true` forces a run. `promote=false` is a dry run.
 
-```bash
-~/bin/vestige health
-```
+Do not treat `search` / `ingest` / `memory` / `codebase` / `intention` / `promote_memory` / `demote_memory` as the advertised surface.
 
-## MCP Tools Available
+## When to use
 
-| Tool | Description |
-|------|-------------|
-| `search` | Unified search (keyword + semantic + hybrid) |
-| `smart_ingest` | Intelligent ingestion with duplicate detection |
-| `ingest` | Simple memory storage |
-| `memory` | Get, delete, or check memory state |
-| `codebase` | Remember patterns and architectural decisions |
-| `intention` | Set reminders and future triggers |
-| `promote_memory` | Mark memory as helpful (strengthens) |
-| `demote_memory` | Mark memory as wrong (weakens) |
+- Causal trail after a later failure ("what caused this?")
+- Durable facts worth storing (`smart_ingest`)
+- Session recall (`recall` with `query`)
+- User preferences, bug fixes, project decisions
 
-## Trigger Words
+Never save API keys, passwords, or secrets.
 
-| User Says | Action |
+## Trigger words
+
+| User says | Action |
 |-----------|--------|
-| "Remember this" | `smart_ingest` immediately |
-| "Don't forget" | `smart_ingest` with high priority |
-| "I always..." / "I never..." | Save as preference |
-| "I prefer..." / "I like..." | Save as preference |
-| "This is important" | `smart_ingest` + `promote_memory` |
-| "Remind me..." | Create `intention` |
+| "Remember this" / "Don't forget" | `smart_ingest` |
+| "I always..." / "I never..." / "I prefer..." | `smart_ingest` as a preference |
+| "What caused this?" / "Why did this break?" | `backfill` |
 
-## Session Start Routine
-
-At the start of conversations, search for relevant context:
+## Session start
 
 ```bash
-# Search user preferences
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"user preferences instructions"}}}' | ~/bin/vestige-mcp 2>/dev/null | jq -r '.result.content[0].text'
-
-# Search project context
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"current project context"}}}' | ~/bin/vestige-mcp 2>/dev/null | jq -r '.result.content[0].text'
+vmem recall "user preferences"
+vmem recall "current project context"
 ```
 
-## Helper Script
-
-For easier usage, create `~/bin/vmem`:
+## Helper
 
 ```bash
-#!/bin/bash
-# Vestige Memory Helper
-ACTION=$1
-shift
-
-case $ACTION in
-  search)
-    echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"$*\"}}}" | ~/bin/vestige-mcp 2>/dev/null | jq -r '.result.content[0].text // .error.message'
-    ;;
-  save)
-    echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"smart_ingest\",\"arguments\":{\"content\":\"$*\"}}}" | ~/bin/vestige-mcp 2>/dev/null | jq -r '.result.content[0].text // .error.message'
-    ;;
-  stats)
-    ~/bin/vestige stats
-    ;;
-  *)
-    echo "Usage: vmem [search|save|stats] [content]"
-    ;;
-esac
+vmem recall "user preferences"     # search is an alias
+vmem save "User prefers dark mode" # smart_ingest
+vmem backfill                      # latest failure-like memory
+vmem backfill <failure_id>
+vmem stats                         # if vestige CLI is on PATH
+vmem health                        # if vestige CLI is on PATH
 ```
 
-## Data Location
+## Data location
+
+Default OS data dir (override with `--data-dir`):
 
 - **macOS**: `~/Library/Application Support/com.vestige.core/`
-- **Linux**: `~/.local/share/vestige/`
-- **Embedding cache**: `~/Library/Caches/com.vestige.core/fastembed/`
+- **Linux**: `~/.local/share/vestige/core/`
+- **Windows**: `%APPDATA%\vestige\core\`
 
-## Integration Notes
+## Credits
 
-Vestige complements the existing `memory/` folder system:
-- **memory/*.md** = Human-readable daily logs
-- **MEMORY.md** = Curated long-term notes
-- **Vestige** = Semantic search + automatic decay + spaced repetition
-
-Use Vestige for:
-- Things you want to recall semantically (not just keyword search)
-- Preferences that should persist indefinitely
-- Solutions worth remembering (with automatic decay if unused)
+- Official server: [Vestige](https://github.com/samvallad33/vestige) by [@samvallad33](https://github.com/samvallad33)
+- Skill wrapper by [@Belkouche](https://github.com/Belkouche)
